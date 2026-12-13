@@ -57,6 +57,11 @@ def resolve_rate_arg(rate_mode: str | None) -> str:
     return RATE_MAP.get(key, RATE_MAP[DEFAULT_RATE_MODE])
 
 
+def resolve_order_mode(order_mode: str | None) -> str:
+    key = (order_mode or "shuffle").strip().lower()
+    return "sequential" if key == "sequential" else "shuffle"
+
+
 def parse_bank_file(path: str) -> list[tuple[str, str, str]]:
     items = []
     current_lesson = "General"
@@ -109,6 +114,7 @@ GAME_STATE = {
     "score": 0,
     "combo": 0,
     "selected_lesson": "ALL",
+    "order_mode": "shuffle",  # "shuffle" | "sequential"
     "lessons": [],
     "queue": [],
     "word_count": 0,
@@ -122,7 +128,7 @@ GAME_STATE = {
 }
 
 
-def start_new_game_state(lesson_filter: str | None = None):
+def start_new_game_state(lesson_filter: str | None = None, order_mode: str | None = None):
     all_items = load_all_items()
     lessons = []
     for _, _, les in all_items:
@@ -130,6 +136,9 @@ def start_new_game_state(lesson_filter: str | None = None):
             lessons.append(les)
     if lesson_filter is not None:
         GAME_STATE["selected_lesson"] = lesson_filter
+    if order_mode is not None:
+        GAME_STATE["order_mode"] = resolve_order_mode(order_mode)
+
     active_filter = GAME_STATE["selected_lesson"]
     if active_filter and active_filter != "ALL":
         pool = [(w, m) for (w, m, les) in all_items if les == active_filter]
@@ -138,14 +147,17 @@ def start_new_game_state(lesson_filter: str | None = None):
             pool = [(w, m) for (w, m, _) in all_items]
     else:
         pool = [(w, m) for (w, m, _) in all_items]
-    shuffled = pool.copy()
-    random.shuffle(shuffled)
+
+    ordered = pool.copy()
+    if GAME_STATE["order_mode"] != "sequential":
+        random.shuffle(ordered)
+
     GAME_STATE["source_name"] = get_source_label()
     GAME_STATE["lessons"] = lessons
     GAME_STATE["score"] = 0
     GAME_STATE["combo"] = 0
-    GAME_STATE["queue"] = shuffled
-    GAME_STATE["word_count"] = len(shuffled)
+    GAME_STATE["queue"] = ordered
+    GAME_STATE["word_count"] = len(ordered)
     GAME_STATE["status"] = "playing"
     GAME_STATE["last_feedback"] = ""
     GAME_STATE["last_correct"] = None
@@ -157,7 +169,7 @@ def start_new_game_state(lesson_filter: str | None = None):
 
 
 with _state_lock:
-    start_new_game_state("ALL")
+    start_new_game_state("ALL", "shuffle")
 
 
 def get_cached_mp3_path(text: str, voice: str, rate_arg: str) -> str:
@@ -267,6 +279,11 @@ _RAW_HTML = """<!DOCTYPE html>
       border-color: #84cc16;
       color: #ecfccb;
     }
+    .btn-mini.active-seq {
+      background: #1e3a5f;
+      border-color: #38bdf8;
+      color: #e0f2fe;
+    }
     .meaning-box {
       background: #232f3e;
       border-radius: 14px;
@@ -331,6 +348,7 @@ _RAW_HTML = """<!DOCTYPE html>
 
     <div class="controls-row">
       <select id="lessonSelect" onchange="onLessonChange()"></select>
+      <button id="orderBtn" class="btn-mini" onclick="toggleOrderMode()">顺序：乱序</button>
       <button class="btn-mini" onclick="reloadBank()">重载词库</button>
     </div>
 
@@ -381,6 +399,22 @@ _RAW_HTML = """<!DOCTYPE html>
       return (saved === "slow" || saved === "normal") ? saved : "normal";
     }
 
+    function getSavedOrderMode() {
+      const saved = localStorage.getItem("dictation_order_mode");
+      return (saved === "sequential" || saved === "shuffle") ? saved : "shuffle";
+    }
+
+    function applyOrderButtonUI(mode) {
+      const btn = document.getElementById("orderBtn");
+      if (mode === "sequential") {
+        btn.textContent = "顺序：按序";
+        btn.classList.add("active-seq");
+      } else {
+        btn.textContent = "顺序：乱序";
+        btn.classList.remove("active-seq");
+      }
+    }
+
     function applySpeedButtonUI() {
       const mode = getRateMode();
       const btn = document.getElementById("speedBtn");
@@ -400,6 +434,26 @@ _RAW_HTML = """<!DOCTYPE html>
       if (isPlayingNow) {
         playAudio();
       }
+    }
+
+    async function toggleOrderMode() {
+      const nextMode = getSavedOrderMode() === "sequential" ? "shuffle" : "sequential";
+      localStorage.setItem("dictation_order_mode", nextMode);
+      applyOrderButtonUI(nextMode);
+
+      const les = document.getElementById("lessonSelect").value || "ALL";
+      const res = await fetch("/api/lesson", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lesson: les, order_mode: nextMode })
+      });
+      const data = await res.json();
+      lastNonce = -1;
+      renderState(data, true);
+      document.getElementById("feedback").textContent =
+        nextMode === "sequential" ? "已切换为顺序播放" : "已切换为乱序播放";
+      document.getElementById("feedback").className = "feedback ok";
+      document.getElementById("answerInput").focus();
     }
 
     function onAccentChange() {
@@ -425,14 +479,15 @@ _RAW_HTML = """<!DOCTYPE html>
       return { bestScore: nextScore, bestCombo: nextCombo };
     }
 
-    function renderLessons(lessons, selected) {
+    function renderLessons(lessons, selected, orderMode) {
       const sel = document.getElementById("lessonSelect");
       const prevValue = sel.value;
+      const isSeq = (orderMode === "sequential");
       sel.innerHTML = "";
 
       const allOpt = document.createElement("option");
       allOpt.value = "ALL";
-      allOpt.textContent = "全部课程（乱序练习）";
+      allOpt.textContent = isSeq ? "全部课程（按序播放）" : "全部课程（乱序练习）";
       sel.appendChild(allOpt);
 
       (lessons || []).forEach(les => {
@@ -447,15 +502,20 @@ _RAW_HTML = """<!DOCTYPE html>
 
     function renderState(data, autoPlayIfNew = false) {
       const best = updateLocalBest(data.score, data.combo);
+      const orderMode = data.order_mode || getSavedOrderMode();
+      localStorage.setItem("dictation_order_mode", orderMode);
+      applyOrderButtonUI(orderMode);
+
       isPlayingNow = (data.status === "playing");
 
       document.getElementById("scoreInfo").textContent = `得分: ${data.score} | 连击: ${data.combo}`;
       document.getElementById("bestInfo").textContent = `最高分: ${best.bestScore} | 最高连击: ${best.bestCombo}`;
       document.getElementById("remainInfo").textContent = `剩余: ${data.remaining} / ${data.word_count}`;
       document.getElementById("meaningText").textContent = data.current_meaning || "已完成！";
-      document.getElementById("sourceTip").textContent = `当前词库：${data.source_name}`;
+      document.getElementById("sourceTip").textContent =
+        `当前词库：${data.source_name} · ${orderMode === "sequential" ? "顺序播放" : "乱序练习"}`;
 
-      renderLessons(data.lessons, data.selected_lesson);
+      renderLessons(data.lessons, data.selected_lesson, orderMode);
 
       const fb = document.getElementById("feedback");
       fb.textContent = data.last_feedback || "";
@@ -479,6 +539,18 @@ _RAW_HTML = """<!DOCTYPE html>
         lastNonce = data.audio_nonce;
         playAudio();
       }
+    }
+
+    async function initApp() {
+      const savedOrder = getSavedOrderMode();
+      applyOrderButtonUI(savedOrder);
+      const res = await fetch("/api/lesson", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lesson: "ALL", order_mode: savedOrder })
+      });
+      const data = await res.json();
+      renderState(data, true);
     }
 
     async function fetchState(autoPlayIfNew = false) {
@@ -519,7 +591,13 @@ _RAW_HTML = """<!DOCTYPE html>
     }
 
     async function restartGame() {
-      const res = await fetch("/api/restart", { method: "POST" });
+      const orderMode = getSavedOrderMode();
+      const les = document.getElementById("lessonSelect").value || "ALL";
+      const res = await fetch("/api/restart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lesson: les, order_mode: orderMode })
+      });
       const data = await res.json();
       lastNonce = -1;
       renderState(data, true);
@@ -528,10 +606,11 @@ _RAW_HTML = """<!DOCTYPE html>
 
     async function onLessonChange() {
       const les = document.getElementById("lessonSelect").value;
+      const orderMode = getSavedOrderMode();
       const res = await fetch("/api/lesson", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lesson: les })
+        body: JSON.stringify({ lesson: les, order_mode: orderMode })
       });
       const data = await res.json();
       lastNonce = -1;
@@ -541,10 +620,11 @@ _RAW_HTML = """<!DOCTYPE html>
 
     async function reloadBank() {
       const les = document.getElementById("lessonSelect").value;
+      const orderMode = getSavedOrderMode();
       const res = await fetch("/api/reload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lesson: les })
+        body: JSON.stringify({ lesson: les, order_mode: orderMode })
       });
       const data = await res.json();
       lastNonce = -1;
@@ -562,7 +642,7 @@ _RAW_HTML = """<!DOCTYPE html>
 
     setAccent(getAccent());
     applySpeedButtonUI();
-    fetchState(true);
+    initApp();
   </script>
 </body>
 </html>"""
@@ -576,6 +656,7 @@ def serialize_state():
         "score": GAME_STATE["score"],
         "combo": GAME_STATE["combo"],
         "selected_lesson": GAME_STATE["selected_lesson"],
+        "order_mode": GAME_STATE["order_mode"],
         "lessons": GAME_STATE["lessons"],
         "remaining": len(GAME_STATE["queue"]),
         "word_count": GAME_STATE["word_count"],
@@ -656,8 +737,14 @@ def api_answer():
 
 @app.route("/api/restart", methods=["POST"])
 def api_restart():
+    payload = request.get_json(silent=True) or {}
+    les = payload.get("lesson")
+    order_mode = payload.get("order_mode")
     with _state_lock:
-        start_new_game_state()
+        start_new_game_state(
+            str(les) if les else None,
+            str(order_mode) if order_mode else None,
+        )
         return jsonify(serialize_state())
 
 
@@ -665,8 +752,12 @@ def api_restart():
 def api_lesson():
     payload = request.get_json(silent=True) or {}
     les = str(payload.get("lesson", "ALL"))
+    order_mode = payload.get("order_mode")
     with _state_lock:
-        start_new_game_state(les)
+        start_new_game_state(
+            les,
+            str(order_mode) if order_mode else None,
+        )
         return jsonify(serialize_state())
 
 
@@ -674,8 +765,12 @@ def api_lesson():
 def api_reload():
     payload = request.get_json(silent=True) or {}
     les = payload.get("lesson")
+    order_mode = payload.get("order_mode")
     with _state_lock:
-        start_new_game_state(str(les) if les else None)
+        start_new_game_state(
+            str(les) if les else None,
+            str(order_mode) if order_mode else None,
+        )
         return jsonify(serialize_state())
 
 
