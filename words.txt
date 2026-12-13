@@ -2,15 +2,15 @@
 # 格式：英文|中文提示（分类 · 句号）
 # 可直接复制替换 GitHub 仓库 dictation-cloud-1 中的 words.txt
 
-Hello! / Hi!|你好！（一、Greetings 问候语 #1）
-Good morning / afternoon / evening!|早晨（下午/晚上）好！（一、Greetings 问候语 #2）
+Hello!    Hi!|你好！（一、Greetings 问候语 #1）
+Good morning    afternoon    evening!|早晨（下午/晚上）好！（一、Greetings 问候语 #2）
 I’m Kathy King.|我是凯西·金。（一、Greetings 问候语 #3）
 Are you Peter Smith?|你是彼得·史密斯吗？（一、Greetings 问候语 #4）
-Yes, I am. / No, I’m not.|是，我是。/ 不，我不是。（一、Greetings 问候语 #5）
+Yes, I am.    No, I’m not.|是，我是。/ 不，我不是。（一、Greetings 问候语 #5）
 How are you?|你好吗？（一、Greetings 问候语 #6）
 Fine, thanks. And you?|很好，谢谢，你呢？（一、Greetings 问候语 #7）
 I’m fine, too.|我也很好。（一、Greetings 问候语 #8）
-How is Amy / your wife / your husband?|爱米好吗？/你妻子好吗？/你丈夫好吗？（一、Greetings 问候语 #9）
+How is Amy    your wife    your husband?|爱米好吗？/你妻子好吗？/你丈夫好吗？（一、Greetings 问候语 #9）
 She is very well, thank you.|她很好，谢谢。（一、Greetings 问候语 #10）
 Good night, Jane.|晚安，简。（一、Greetings 问候语 #11）
 Good-bye, Mike.|再见，迈克。（一、Greetings 问候语 #12）
@@ -35,7 +35,7 @@ Please turn in your paper before leaving.|请在离开前将论文交上。（�
 What’s this?|这是什么？（三、Identifying Objects 辨别物品 #31）
 It’s a pen.|是支笔。（三、Identifying Objects 辨别物品 #32）
 Is this your handbag?|这是你的手提包吗？（三、Identifying Objects 辨别物品 #33）
-No, it isn’t. / Yes, it is.|不，它不是。/是的，它是。（三、Identifying Objects 辨别物品 #34）
+No, it isn’t.    Yes, it is.|不，它不是。/是的，它是。（三、Identifying Objects 辨别物品 #34）
 Whose pen is this?|这是谁的笔？（三、Identifying Objects 辨别物品 #35）
 It’s Kate’s.|是凯特的。（三、Identifying Objects 辨别物品 #36）
 Is that a car?|那是一辆小汽车吗？（三、Identifying Objects 辨别物品 #37）
