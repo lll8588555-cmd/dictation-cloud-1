@@ -3,7 +3,9 @@ import base64
 import hashlib
 import os
 import random
+import re
 import threading
+import unicodedata
 from flask import Flask, jsonify, render_template_string, request, send_file
 
 try:
@@ -45,6 +47,20 @@ DEFAULT_RATE_MODE = "normal"
 
 _gen_lock = threading.Lock()
 _state_lock = threading.Lock()
+
+
+def normalize_dictation_text(text: str) -> str:
+    """听写判分归一化：忽略大小写、标点符号和多余空格，统一撇号形态"""
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFKC", text).lower()
+    # 统一各类撇号为普通单引号，方便 I'm / don't 等收缩词比对
+    s = re.sub(r"[’‘`´]", "'", s)
+    # 去掉除字母、数字、空格、撇号以外的标点符号
+    s = re.sub(r"[^a-z0-9'\s]+", " ", s)
+    # 合并连续空白
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 
 def resolve_voice(accent: str | None) -> str:
@@ -304,7 +320,19 @@ _RAW_HTML = """<!DOCTYPE html>
     }
     .btn:active { transform: scale(0.98); }
     .btn-audio { background: #2d435e; color: #e8f1fb; }
-    .btn-submit { background: #22a05b; color: #ffffff; font-size: 17px; }
+    .action-row {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-submit { flex: 1; background: #22a05b; color: #ffffff; font-size: 17px; }
+    .btn-skip {
+      flex: 0 0 auto;
+      width: auto;
+      background: #2b3746;
+      color: #cbd5e1;
+      padding: 13px 14px;
+      font-size: 14px;
+    }
     .btn-restart { background: #3b82f6; color: #ffffff; margin-top: 4px; }
     input[type="text"] {
       width: 100%;
@@ -367,9 +395,12 @@ _RAW_HTML = """<!DOCTYPE html>
 
     <button id="playBtn" class="btn btn-audio" onclick="playAudio()">播放发音 / 重新朗读</button>
 
-    <input id="answerInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入听到的英文单词并回车" />
+    <input id="answerInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入听到的英文并回车（免标点/免大小写）" />
 
-    <button id="submitBtn" class="btn btn-submit" onclick="submitAnswer()">提交答案</button>
+    <div class="action-row">
+      <button id="submitBtn" class="btn btn-submit" onclick="submitAnswer()">提交答案</button>
+      <button id="skipBtn" class="btn btn-skip" onclick="skipWord()">跳过</button>
+    </div>
 
     <div id="feedback" class="feedback"></div>
 
@@ -513,7 +544,7 @@ _RAW_HTML = """<!DOCTYPE html>
       document.getElementById("remainInfo").textContent = `剩余: ${data.remaining} / ${data.word_count}`;
       document.getElementById("meaningText").textContent = data.current_meaning || "已完成！";
       document.getElementById("sourceTip").textContent =
-        `当前词库：${data.source_name} · ${orderMode === "sequential" ? "顺序播放" : "乱序练习"}`;
+        `当前词库：${data.source_name} · ${orderMode === "sequential" ? "顺序播放" : "乱序练习"} · 免标点/免大小写`;
 
       renderLessons(data.lessons, data.selected_lesson, orderMode);
 
@@ -523,15 +554,18 @@ _RAW_HTML = """<!DOCTYPE html>
 
       const input = document.getElementById("answerInput");
       const submitBtn = document.getElementById("submitBtn");
+      const skipBtn = document.getElementById("skipBtn");
       const restartBtn = document.getElementById("restartBtn");
 
       if (data.status !== "playing") {
         input.disabled = true;
         submitBtn.disabled = true;
+        skipBtn.disabled = true;
         restartBtn.style.display = "block";
       } else {
         input.disabled = false;
         submitBtn.disabled = false;
+        skipBtn.disabled = false;
         restartBtn.style.display = "none";
       }
 
@@ -588,6 +622,14 @@ _RAW_HTML = """<!DOCTYPE html>
           input.focus();
         }, data.last_correct ? 650 : 1400);
       }
+    }
+
+    async function skipWord() {
+      const res = await fetch("/api/skip", { method: "POST" });
+      const data = await res.json();
+      document.getElementById("answerInput").value = "";
+      renderState(data, true);
+      document.getElementById("answerInput").focus();
     }
 
     async function restartGame() {
@@ -703,11 +745,12 @@ def api_answer():
         if GAME_STATE["status"] != "playing":
             return jsonify(serialize_state())
         payload = request.get_json(silent=True) or {}
-        user_input = str(payload.get("answer", "")).strip().lower()
-        target = GAME_STATE["current_word"].strip().lower()
-        if not user_input:
+        raw_input = str(payload.get("answer", "")).strip()
+        if not raw_input:
             return jsonify(serialize_state())
-        if user_input == target:
+        user_norm = normalize_dictation_text(raw_input)
+        target_norm = normalize_dictation_text(GAME_STATE["current_word"])
+        if user_norm and user_norm == target_norm:
             GAME_STATE["combo"] += 1
             points = 10 + (GAME_STATE["combo"] - 1) * 5
             GAME_STATE["score"] += points
@@ -732,6 +775,22 @@ def api_answer():
                 GAME_STATE["queue"].append(failed)
                 GAME_STATE["current_word"], GAME_STATE["current_meaning"] = GAME_STATE["queue"][0]
                 GAME_STATE["audio_nonce"] += 1
+        return jsonify(serialize_state())
+
+
+@app.route("/api/skip", methods=["POST"])
+def api_skip():
+    with _state_lock:
+        if GAME_STATE["status"] != "playing" or not GAME_STATE["queue"]:
+            return jsonify(serialize_state())
+        skipped_word = GAME_STATE["current_word"]
+        GAME_STATE["combo"] = 0
+        GAME_STATE["last_correct"] = None
+        GAME_STATE["last_feedback"] = f"Skipped: {skipped_word}"
+        item = GAME_STATE["queue"].pop(0)
+        GAME_STATE["queue"].append(item)
+        GAME_STATE["current_word"], GAME_STATE["current_meaning"] = GAME_STATE["queue"][0]
+        GAME_STATE["audio_nonce"] += 1
         return jsonify(serialize_state())
 
 
