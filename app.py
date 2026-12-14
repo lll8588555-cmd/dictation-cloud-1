@@ -107,7 +107,6 @@ def resolve_order_mode(order_mode: str | None) -> str:
 def strip_leading_number(text: str) -> str:
     """去掉句子最开头的题号/序号（如 '1. Hello! Hi!' -> 'Hello! Hi!'）"""
     s = unicodedata.normalize("NFKC", text or "").strip()
-    # 先去掉开头形如 "1."、"1、"、"1)"、"(1)"、"1 " 的序号前缀
     s = re.sub(r"^[\(\[\s]*\d+\s*[\)\]\.．、:：\-–—]+\s*", "", s).strip()
     s = re.sub(r"^\d+\s+(?=[A-Za-z])", "", s).strip()
     return s
@@ -410,7 +409,7 @@ _RAW_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Dictation Cloud</title>
+  <title>小袁学习机</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
@@ -561,7 +560,7 @@ _RAW_HTML = """<!DOCTYPE html>
 <body>
   <div class="card">
     <div class="topbar">
-      <div id="modeBadge">场景段落闯关</div>
+      <div id="modeBadge">小袁学习机</div>
       <div id="scoreInfo">得分: 0 | 连击: 0</div>
     </div>
 
